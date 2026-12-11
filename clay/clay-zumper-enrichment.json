@@ -1,0 +1,90 @@
+{
+  "name": "Zumper Rental Listings & Leasing Contacts (Clay HTTP API Enrichment)",
+  "version": "1.0.0",
+  "actor": "benthepythondev/zumper-rental-scraper",
+  "actorUrl": "https://apify.com/benthepythondev/zumper-rental-scraper",
+  "auth": {
+    "clayAccountType": "HTTP API (Headers)",
+    "headerName": "Authorization",
+    "headerValueTemplate": "Bearer YOUR_APIFY_TOKEN",
+    "tokenDocsUrl": "https://console.apify.com/settings/integrations"
+  },
+  "templates": {
+    "standbyCitySearch": {
+      "title": "Enrich US City / Market Row via Zumper Standby API (~1.3s warm)",
+      "method": "GET",
+      "endpoint": "https://benthepythondev--zumper-rental-scraper.apify.actor/",
+      "queryString": {
+        "locations": "{{city_slug}}",
+        "propertyType": "{{property_type}}",
+        "maxListings": "5",
+        "maxPrice": "{{max_price}}",
+        "minBeds": "{{min_beds}}",
+        "includePhotos": "false"
+      },
+      "headers": {
+        "Accept": "application/json"
+      },
+      "removeEmptyFields": true,
+      "fieldPaths": [
+        "0.listing_id",
+        "0.name",
+        "0.address",
+        "0.city",
+        "0.state",
+        "0.zipcode",
+        "0.neighborhood",
+        "0.price_min",
+        "0.price_max",
+        "0.beds_min",
+        "0.beds_max",
+        "0.baths_min",
+        "0.rating",
+        "0.phone",
+        "0.agent_name",
+        "0.brokerage_name",
+        "0.lead_score",
+        "0.url",
+        "0.scraped_at"
+      ],
+      "notes": "Returns a JSON array of up to 20 live Zumper listings. Index 0.* maps the top matching property; use Clay 'Write to Other Table' on the full response array to expand every listing into its own row."
+    },
+    "directUrlEnrichment": {
+      "title": "Enrich Specific Zumper Listing URL Row via Run-Sync POST",
+      "method": "POST",
+      "endpoint": "https://api.apify.com/v2/acts/benthepythondev~zumper-rental-scraper/run-sync-get-dataset-items?memory=512&timeout=60&maxTotalChargeUsd=0.10",
+      "headers": {
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      },
+      "body": {
+        "mode": "direct_urls",
+        "listingUrls": [
+          "{{zumper_url}}"
+        ],
+        "maxListings": 1,
+        "includePhotos": false,
+        "useApifyProxy": true
+      },
+      "removeEmptyFields": true,
+      "fieldPaths": [
+        "0.listing_id",
+        "0.name",
+        "0.address",
+        "0.price_min",
+        "0.price_max",
+        "0.beds_min",
+        "0.baths_min",
+        "0.phone",
+        "0.agent_name",
+        "0.brokerage_name",
+        "0.date_available",
+        "0.pets_allowed",
+        "0.amenities",
+        "0.lead_score",
+        "0.scraped_at"
+      ],
+      "notes": "Best when your Clay table already has a column of Zumper property URLs and you want current asking rent, leasing phone, agent, brokerage, and lead score."
+    }
+  }
+}

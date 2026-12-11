@@ -1,0 +1,186 @@
+{
+  "name": "Daily Zumper rent-drop and rental change alerts with Apify",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "rentals-schedule",
+      "name": "Daily schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -620,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/actors/benthepythondev~zumper-rental-scraper/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "{\"mode\":\"search\",\"locations\":[\"austin-tx\"],\"propertyType\":\"apartments-for-rent\",\"maxPrice\":3000,\"minBeds\":1,\"maxListings\":25,\"includePhotos\":false,\"useApifyProxy\":true,\"onlyChanges\":true,\"onlyPriceDrops\":true,\"monitorId\":\"austin-rent-drops-under-3000\",\"firstRunMode\":\"seedOnly\"}",
+        "options": {
+          "timeout": 300000
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "memory",
+              "value": "512"
+            },
+            {
+              "name": "timeout",
+              "value": "240"
+            },
+            {
+              "name": "maxTotalChargeUsd",
+              "value": "0.75"
+            }
+          ]
+        }
+      },
+      "id": "rentals-apify",
+      "name": "Run Zumper Actor",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -360,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.all().map(item => item.json);\nconst rows = input.length === 1 && Array.isArray(input[0]) ? input[0] : input;\nif (rows.length === 0) return [];\nconst allowed = new Set(['new', 'price_changed', 'details_changed']);\nfor (const row of rows) {\n  if (!row || typeof row !== 'object' || !row.url || !allowed.has(row.change_type)) {\n    throw new Error('Expected a Zumper change row with url and change_type');\n  }\n}\nconst isPriceDrop = row => row.change_type === 'price_changed' && typeof row.price_change_amount === 'number' && row.price_change_amount < 0;\nconst sorted = [...rows].sort((a, b) => {\n  const aDrop = isPriceDrop(a) ? a.price_change_amount : 0;\n  const bDrop = isPriceDrop(b) ? b.price_change_amount : 0;\n  return aDrop - bDrop;\n});\nconst priceDropCount = sorted.filter(isPriceDrop).length;\nconst newCount = sorted.filter(row => row.change_type === 'new').length;\nconst otherChangeCount = sorted.length - priceDropCount - newCount;\nconst lines = sorted.map((row, index) => {\n  const price = row.price_min ? `$${row.price_min}/mo` : 'Price unavailable';\n  const deltaParts = [];\n  if (row.previous_price_min) deltaParts.push(`was $${row.previous_price_min}`);\n  if (typeof row.price_change_amount === 'number' && row.price_change_amount !== 0) {\n    const sign = row.price_change_amount < 0 ? '-' : '+';\n    const pct = typeof row.price_change_percent === 'number' ? ` / ${row.price_change_percent}%` : '';\n    deltaParts.push(`${sign}$${Math.abs(row.price_change_amount)}${pct}`);\n  }\n  const previous = deltaParts.length ? ` (${deltaParts.join(', ')})` : '';\n  const beds = row.beds_min ?? row.bedrooms ?? '?';\n  const address = row.address || [row.street, row.city, row.state].filter(Boolean).join(', ');\n  const label = isPriceDrop(row) ? 'price drop' : String(row.change_type).replaceAll('_', ' ');\n  const age = row.days_since_last_change !== undefined && row.days_since_last_change !== null ? ` | ${row.days_since_last_change}d since last change` : '';\n  return `${index + 1}. ${label}: ${price}${previous} | ${beds} bed | score ${row.lead_score || 0}${age}\\n${address || 'Address unavailable'}\\n${row.url}`;\n});\nconst subject = priceDropCount === sorted.length\n  ? `Zumper rent drops: ${priceDropCount} price ${priceDropCount === 1 ? 'cut' : 'cuts'}`\n  : `Zumper changes: ${sorted.length} new or updated rentals${priceDropCount ? ` (${priceDropCount} price drops)` : ''}`;\nreturn [{ json: { count: sorted.length, priceDropCount, newCount, otherChangeCount, subject, digest: lines.join('\\n\\n') } }];"
+      },
+      "id": "rentals-digest",
+      "name": "Build rental digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/actors/apify~send-mail/runs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ to: 'you@example.com', subject: $json.subject, text: $json.digest, isMock: false }) }}",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "memory",
+              "value": "256"
+            },
+            {
+              "name": "timeout",
+              "value": "60"
+            },
+            {
+              "name": "waitForFinish",
+              "value": "60"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "id": "rentals-email",
+      "name": "Email rental alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        160,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const run = $input.first().json.data;\nif (run?.status !== 'SUCCEEDED') throw new Error(`Email Actor ${run?.id || '(missing ID)'}: ${run?.status || 'missing status'}. Inspect its run before retrying to avoid duplicate email.`);\nreturn [{ json: { emailRunId: run.id, status: run.status } }];"
+      },
+      "id": "rentals-email-status",
+      "name": "Check email run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Daily schedule": {
+      "main": [
+        [
+          {
+            "node": "Run Zumper Actor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Zumper Actor": {
+      "main": [
+        [
+          {
+            "node": "Build rental digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build rental digest": {
+      "main": [
+        [
+          {
+            "node": "Email rental alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email rental alert": {
+      "main": [
+        [
+          {
+            "node": "Check email run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "zumper-alerts-v5",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
